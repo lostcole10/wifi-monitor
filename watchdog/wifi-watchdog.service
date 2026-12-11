@@ -4,4 +4,7 @@ After=NetworkManager.service
 
 [Service]
 Type=oneshot
+# Replace YOUR_WIFI_CONNECTION with the name of your Wi-Fi connection,
+# as listed by `nmcli connection show`.
+Environment="WIFI_CONNECTION=YOUR_WIFI_CONNECTION"
 ExecStart=/usr/local/bin/wifi-watchdog

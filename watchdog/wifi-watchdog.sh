@@ -6,11 +6,17 @@
 # until someone runs `nmcli connection up` by hand. This script does that for you.
 # It is run as root by wifi-watchdog.timer; output goes to the journal.
 #
-# Settings (optional, as environment variables):
+# Settings (environment variables, set in wifi-watchdog.service):
+#   WIFI_CONNECTION  NetworkManager connection name (required)
 #   IFACE            Wi-Fi interface (default wlan0)
-#   WIFI_CONNECTION  NetworkManager connection name (default: the first Wi-Fi connection)
 
 IFACE="${IFACE:-wlan0}"
+CONN="$WIFI_CONNECTION"
+
+if [ -z "$CONN" ] || [ "$CONN" = "YOUR_WIFI_CONNECTION" ]; then
+    echo "WIFI_CONNECTION is not set: put your Wi-Fi connection name in wifi-watchdog.service"
+    exit 1
+fi
 
 # NetworkManager device state number: 30 = disconnected, 100 = connected, 120 = failed.
 # Other states (connecting, unavailable because the radio is off, ...) are left alone.
@@ -24,15 +30,6 @@ needs_reconnect || exit 0
 # NetworkManager may be between its own retries; give it a chance before stepping in.
 sleep 30
 needs_reconnect || exit 0
-
-# nmcli -t escapes ':' in names as '\:'.
-CONN="${WIFI_CONNECTION:-$(nmcli -t -f NAME,TYPE connection show \
-    | sed -n 's/:802-11-wireless$//p' | sed 's/\\:/:/g' | head -n 1)}"
-
-if [ -z "$CONN" ]; then
-    echo "$IFACE is disconnected, but no Wi-Fi connection was found to bring up"
-    exit 1
-fi
 
 echo "$IFACE is disconnected; bringing up \"$CONN\""
 if nmcli -w 60 connection up "$CONN"; then

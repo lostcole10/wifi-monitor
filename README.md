@@ -131,6 +131,8 @@ sudo systemctl enable --now wifimonitor
 
 If the router rejects the Pi several times in a row, NetworkManager can mark the Wi-Fi connection as failed and stop reconnecting until someone runs `nmcli connection up` by hand. The monitor would then log one `WIFI-DISCONNECTED` outage that lasts for days. The watchdog in `watchdog/` checks `wlan0` every 2 minutes and, if it has been disconnected for at least 30 seconds, brings the Wi-Fi connection back up. It runs as root because a normal user is not allowed to control networking.
 
+First, in `watchdog/wifi-watchdog.service`, replace `YOUR_WIFI_CONNECTION` with your Wi-Fi connection's name from `nmcli connection show`. To keep your filled-in copy out of git, save it as `wifi-watchdog.local.service` instead (files named `*.local.*` are ignored) and install that file as `wifi-watchdog.service`.
+
 Copy the `watchdog` folder to the Pi, then from inside it:
 
 ```
@@ -139,8 +141,6 @@ sudo install -m 644 wifi-watchdog.service wifi-watchdog.timer /etc/systemd/syste
 sudo systemctl daemon-reload
 sudo systemctl enable --now wifi-watchdog.timer
 ```
-
-It uses the first Wi-Fi connection NetworkManager knows about. If there is more than one, set the name in the service with `Environment="WIFI_CONNECTION=<wifi connection>"` under `[Service]`.
 
 Check it with `systemctl list-timers wifi-watchdog.timer`. To test it, run `sudo nmcli connection down "<wifi connection>"`: within about 2½ minutes the watchdog should bring it back, and `journalctl -u wifi-watchdog` should show the reconnect.
 
