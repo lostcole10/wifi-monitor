@@ -9,7 +9,8 @@ import java.util.stream.Stream;
 /**
  * Reads the outage logs written by Main and prints a summary.
  *
- * Usage: java Analyze.java [log folder]   (default: ~/outages)
+ * Usage: wifireport [log folder]   (default: ~/outages; see the README to install it)
+ *    or: java Analyze.java [log folder]   (no install, but recompiles on every run)
  *
  * Outages where the Pi itself lost Wi-Fi (a WIFI-DISCONNECTED or NOTE line) are not real
  * internet outages, so they are listed separately and left out of the statistics.

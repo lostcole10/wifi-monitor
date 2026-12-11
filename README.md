@@ -154,6 +154,7 @@ The watchdog leaves Wi-Fi alone when the radio is turned off (`nmcli radio wifi 
 | View errors | `journalctl -u wifimonitor` |
 | Read the log | `cat ~/outages/outages-YYYY-MM.txt` |
 | See watchdog reconnects | `journalctl -u wifi-watchdog` |
+| Print the outage report | `wifireport` |
 | Stop | `sudo systemctl stop wifimonitor` |
 | Apply a code update | Rebuild the jar, copy it to `/opt/wifimonitor/`, then `sudo systemctl restart wifimonitor` |
 
@@ -163,13 +164,43 @@ Don't run `wifimonitor` manually while the service is running; two copies would 
 
 `Analyze.java` reads every `outages-YYYY-MM.txt` file and prints a report: outage count, total, average, median and longest downtime, uptime percentage, a breakdown by month, hour of day, day of week and date, and the five longest outages. Outages where the Pi itself lost Wi-Fi (`WIFI-DISCONNECTED` or `NOTE` lines) are listed separately and left out of the statistics.
 
-Copy `Analyze.java` to the Pi and run it with no compile step:
+The report always reads all of the logs, so it stays correct when older log lines are edited (for example a hand-added `NOTE`).
+
+### Install the `wifireport` command
+
+Compile the report once, the same way as the monitor. (`java Analyze.java` also works, but it recompiles the code on every run, which takes about 4 seconds on a Pi 4. The compiled version takes under a second.)
+
+Copy `Analyze.java` to the Pi, then compile and package it:
 
 ```
-java Analyze.java
+javac Analyze.java
+jar cfe wifireport.jar Analyze Analyze*.class
+sudo mkdir -p /opt/wifimonitor
+sudo mv wifireport.jar /opt/wifimonitor/
 ```
 
-It reads `~/outages` by default. To read another folder, for example log files copied to another computer, pass it as an argument: `java Analyze.java path/to/outages`.
+`Analyze*.class` matters: the compiler writes a second class file, `Analyze$Outage.class`, which must be in the jar too.
+
+Create `/usr/local/bin/wifireport` containing:
+
+```
+#!/bin/sh
+exec java -XX:TieredStopAtLevel=1 -jar /opt/wifimonitor/wifireport.jar "$@"
+```
+
+(`-XX:TieredStopAtLevel=1` makes Java start faster for short programs like this one.) Make it executable:
+
+```
+sudo chmod +x /usr/local/bin/wifireport
+```
+
+### Run it
+
+```
+wifireport
+```
+
+It reads `~/outages` by default. To read another folder, for example log files copied to another computer, pass it as an argument: `wifireport path/to/outages`. After changing `Analyze.java`, rebuild the jar and copy it to `/opt/wifimonitor/` again.
 
 ## Notes and limitations
 
