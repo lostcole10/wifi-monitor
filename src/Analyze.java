@@ -1,3 +1,4 @@
+import java.io.Console;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +22,8 @@ public class Analyze {
 
     static final String USAGE = """
             Usage: wifireport [period] [log folder]
+
+            With no options in a terminal, wifireport shows a menu to pick the period from.
 
             Period (default: all time):
               --all                  every outage in the logs
@@ -54,6 +57,96 @@ public class Analyze {
             return;
         }
 
+        // A person at a terminal with no options gets the menu. Scripts, pipes and
+        // `ssh host wifireport` (no terminal) still get the all-time report as before.
+        Console con = System.console();
+        if (args.length == 0 && con != null) menu(con, req.dir());
+        else report(req);
+    }
+
+    static final String MENU = """
+
+            Wi-Fi outage report
+              1) All time
+              2) Last 14 days
+              3) Last 30 days
+              4) Custom dates
+              q) Quit
+            """;
+
+    static void menu(Console con, Path dir) throws IOException {
+        while (true) {
+            System.out.print(MENU);
+            String choice = ask(con, "Choose 1-4, or q to quit: ");
+            if (choice == null) return; // Ctrl+D
+            Request req;
+            switch (choice.trim().toLowerCase()) {
+                case "1" -> req = new Request(dir, null, null, null);
+                case "2" -> req = lastDays(dir, 14);
+                case "3" -> req = lastDays(dir, 30);
+                case "4" -> {
+                    req = askDates(con, dir);
+                    if (req == null) continue; // went back to the menu
+                }
+                case "q", "quit", "exit" -> { return; }
+                default -> {
+                    System.out.println("Please type 1, 2, 3, 4 or q.");
+                    continue;
+                }
+            }
+            System.out.println();
+            report(req);
+            String next = ask(con, "\nPress Enter for the menu, or q to quit: ");
+            if (next == null || next.trim().equalsIgnoreCase("q")) return;
+        }
+    }
+
+    // Asks for a custom window. Returns null to go back to the menu.
+    static Request askDates(Console con, Path dir) {
+        LocalDate today = LocalDate.now(ZONE);
+        while (true) {
+            LocalDate from = askDate(con, "From (YYYY-MM-DD, or Enter to go back): ", null);
+            if (from == null) return null;
+            if (from.isAfter(today)) {
+                System.out.println(from + " is in the future.");
+                continue;
+            }
+            LocalDate to = askDate(con, "To (YYYY-MM-DD, or Enter for today): ", today);
+            if (to == null) return null;
+            if (to.isBefore(from)) {
+                System.out.println("The end date " + to + " is before the start date " + from + ".");
+                continue;
+            }
+            return new Request(dir, from, to, null);
+        }
+    }
+
+    // Asks until it gets a date. Enter alone gives blank; Ctrl+D gives null.
+    static LocalDate askDate(Console con, String prompt, LocalDate blank) {
+        while (true) {
+            String s = ask(con, prompt);
+            if (s == null) return null;
+            if (s.isBlank()) return blank;
+            try {
+                return LocalDate.parse(s.trim());
+            } catch (DateTimeException e) {
+                System.out.println("Please type a date like 2026-12-01.");
+            }
+        }
+    }
+
+    // Prints the prompt (taken literally, not as a format) and reads a line; null on Ctrl+D.
+    static String ask(Console con, String prompt) {
+        System.out.flush();
+        return con.readLine("%s", prompt);
+    }
+
+    static Request lastDays(Path dir, int n) {
+        LocalDate today = LocalDate.now(ZONE);
+        return new Request(dir, today.minusDays(n - 1), today, "last " + n + (n == 1 ? " day" : " days"));
+    }
+
+    static void report(Request req) throws IOException {
         Path dir = req.dir();
         List<Path> files = logFiles(dir);
         if (files.isEmpty()) {
@@ -248,8 +341,7 @@ public class Analyze {
 
         Path dir = Path.of(folder != null ? folder : System.getProperty("user.home") + "/outages");
         LocalDate today = LocalDate.now(ZONE);
-        if (last != null)
-            return new Request(dir, today.minusDays(last - 1), today, "last " + last + (last == 1 ? " day" : " days"));
+        if (last != null) return lastDays(dir, last);
         if (from != null) {
             if (to == null) to = today;
             if (from.isAfter(to)) throw new IllegalArgumentException("--from " + from + " is after --to " + to);

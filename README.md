@@ -154,7 +154,7 @@ The watchdog leaves Wi-Fi alone when the radio is turned off (`nmcli radio wifi 
 | View errors | `journalctl -u wifimonitor` |
 | Read the log | `cat ~/outages/outages-YYYY-MM.txt` |
 | See watchdog reconnects | `journalctl -u wifi-watchdog` |
-| Print the outage report | `wifireport` |
+| Outage report (menu) | `wifireport` |
 | Rebuild the outage database now | `wifidb` |
 | Stop | `sudo systemctl stop wifimonitor` |
 | Apply a code update | Rebuild the jar, copy it to `/opt/wifimonitor/`, then `sudo systemctl restart wifimonitor` |
@@ -197,9 +197,27 @@ sudo chmod +x /usr/local/bin/wifireport
 
 ### Run it
 
+Run `wifireport` with no options and pick from the menu:
+
+```
+Wi-Fi outage report
+  1) All time
+  2) Last 14 days
+  3) Last 30 days
+  4) Custom dates
+  q) Quit
+Choose 1-4, or q to quit:
+```
+
+For custom dates it asks for a start and end date (`YYYY-MM-DD`; press Enter at the end date for today). After each report, press Enter to go back to the menu or `q` to quit.
+
+From another computer, use `ssh -t` so the menu has a terminal: `ssh -t admin@raspberrypi.local wifireport`.
+
+The same reports are available as options, for scripts or a quick one-off. With no options and no terminal (for example `ssh admin@raspberrypi.local wifireport`, or piped into another command), it prints the all-time report.
+
 | Command | Report covers |
 |---|---|
-| `wifireport` (or `wifireport --all`) | all time |
+| `wifireport --all` | all time |
 | `wifireport --last 14` | the last 14 days, including today |
 | `wifireport --last 30` | the last 30 days, including today |
 | `wifireport --from 2026-11-01 --to 2026-11-30` | a custom window, both dates included |
