@@ -196,11 +196,18 @@ sudo chmod +x /usr/local/bin/wifireport
 
 ### Run it
 
-```
-wifireport
-```
+| Command | Report covers |
+|---|---|
+| `wifireport` (or `wifireport --all`) | all time |
+| `wifireport --last 14` | the last 14 days, including today |
+| `wifireport --last 30` | the last 30 days, including today |
+| `wifireport --from 2026-11-01 --to 2026-11-30` | a custom window, both dates included |
+| `wifireport --from 2026-11-01` | from a date up to today |
+| `wifireport --help` | list the options |
 
-It reads `~/outages` by default. To read another folder, for example log files copied to another computer, pass it as an argument: `wifireport path/to/outages`. After changing `Analyze.java`, rebuild the jar and copy it to `/opt/wifimonitor/` again.
+`--last` takes any number of days. Dates are `YYYY-MM-DD` in local time (`America/Edmonton`). For a window, outages that cross its start or end count only the part inside it, and uptime is worked out over the window itself (from the first day in the logs, if the window starts earlier, up to now).
+
+It reads `~/outages` by default. To read another folder, for example log files copied to another computer, pass it as an argument: `wifireport path/to/outages` (it can be combined with the options above). After changing `Analyze.java`, rebuild the jar and copy it to `/opt/wifimonitor/` again.
 
 ## Notes and limitations
 

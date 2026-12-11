@@ -9,8 +9,8 @@ import java.util.stream.Stream;
 /**
  * Reads the outage logs written by Main and prints a summary.
  *
- * Usage: wifireport [log folder]   (default: ~/outages; see the README to install it)
- *    or: java Analyze.java [log folder]   (no install, but recompiles on every run)
+ * Usage: wifireport [period] [log folder]   (see USAGE below; the README explains installing it)
+ *    or: java Analyze.java [period] [log folder]   (no install, but recompiles on every run)
  *
  * Outages where the Pi itself lost Wi-Fi (a WIFI-DISCONNECTED or NOTE line) are not real
  * internet outages, so they are listed separately and left out of the statistics.
@@ -19,13 +19,42 @@ public class Analyze {
 
     static final ZoneId ZONE = ZoneId.of("America/Edmonton");
 
+    static final String USAGE = """
+            Usage: wifireport [period] [log folder]
+
+            Period (default: all time):
+              --all                  every outage in the logs
+              --last N               the last N days, including today (e.g. --last 14, --last 30)
+              --from YYYY-MM-DD      from the start of this date...
+              --to YYYY-MM-DD        ...to the end of this date (default: today)
+
+            The log folder defaults to ~/outages. Dates are local time (America/Edmonton).
+            """;
+
     record Outage(OffsetDateTime start, OffsetDateTime end, boolean piProblem) {
         Duration duration() { return Duration.between(start, end); }
         ZonedDateTime localStart() { return start.atZoneSameInstant(ZONE); }
     }
 
+    // What to report on. from and to are null for all time; otherwise both are inclusive dates.
+    record Request(Path dir, LocalDate from, LocalDate to, String label) {}
+
     public static void main(String[] args) throws IOException {
-        Path dir = Path.of(args.length > 0 ? args[0] : System.getProperty("user.home") + "/outages");
+        if (Arrays.asList(args).contains("-h") || Arrays.asList(args).contains("--help")) {
+            System.out.print(USAGE);
+            return;
+        }
+        Request req;
+        try {
+            req = parseArgs(args);
+        } catch (IllegalArgumentException e) {
+            System.err.println("wifireport: " + e.getMessage() + "\n");
+            System.err.print(USAGE);
+            System.exit(2);
+            return;
+        }
+
+        Path dir = req.dir();
         List<Path> files;
         try (Stream<Path> s = Files.list(dir)) {
             files = s.filter(p -> p.getFileName().toString().matches("outages-\\d{4}-\\d{2}\\.txt")).sorted().toList();
@@ -36,19 +65,55 @@ public class Analyze {
         }
 
         List<Outage> all = parse(files);
+        System.out.println("Outage report for " + dir + " (" + files.size() + " log file(s))");
+
+        // For a time window: the part of the window the logs cover, from the start of the day
+        // of the first logged outage (when monitoring is known to have been running) up to now.
+        OffsetDateTime periodStart = null, periodEnd = null;
+        if (req.from() != null) {
+            OffsetDateTime from = req.from().atStartOfDay(ZONE).toOffsetDateTime();
+            OffsetDateTime to = req.to().plusDays(1).atStartOfDay(ZONE).toOffsetDateTime();
+            OffsetDateTime dataStart = all.isEmpty() ? from
+                    : all.get(0).localStart().toLocalDate().atStartOfDay(ZONE).toOffsetDateTime();
+            periodStart = later(from, dataStart);
+            periodEnd = earlier(to, OffsetDateTime.now(ZONE));
+
+            System.out.println("Period: " + req.from() + " to " + req.to()
+                    + (req.label() != null ? " (" + req.label() + ")" : ""));
+            if (!periodStart.isBefore(periodEnd)) {
+                System.out.println("\nNo log data in this period"
+                        + (all.isEmpty() ? "." : ": the logs start on " + dataStart.toLocalDate() + "."));
+                return;
+            }
+            if (periodStart.isAfter(from))
+                System.out.println("Note: the logs start on " + dataStart.toLocalDate() + ", so the period is counted from then.");
+            System.out.println("Outages that cross the edge of the period count only the part inside it.");
+
+            OffsetDateTime s = periodStart, e = periodEnd;
+            all = all.stream()
+                    .filter(o -> o.end().isAfter(s) && o.start().isBefore(e))
+                    .map(o -> new Outage(later(o.start(), s), earlier(o.end(), e), o.piProblem()))
+                    .toList();
+        }
+
         List<Outage> real = all.stream().filter(o -> !o.piProblem()).toList();
         List<Outage> pi = all.stream().filter(Outage::piProblem).toList();
 
-        System.out.println("Outage report for " + dir + " (" + files.size() + " log file(s))");
         if (real.isEmpty()) {
-            System.out.println("\nNo internet outages recorded.");
+            System.out.println("\nNo internet outages recorded" + (req.from() != null ? " in this period." : "."));
         } else {
             OffsetDateTime first = real.get(0).start();
             OffsetDateTime last = real.get(real.size() - 1).end();
-            System.out.println("Covering " + first.toLocalDate() + " to " + last.toLocalDate());
+            Duration period;
+            if (req.from() == null) {
+                System.out.println("Covering " + first.toLocalDate() + " to " + last.toLocalDate());
+                period = Duration.ofDays(Math.max(1, Duration.between(first, last).toDays() + 1));
+            } else {
+                period = Duration.between(periodStart, periodEnd);
+            }
 
             section("Overall");
-            summary(real);
+            summary(real, period);
 
             section("By month");
             Map<YearMonth, List<Outage>> byMonth = new TreeMap<>();
@@ -73,8 +138,12 @@ public class Analyze {
 
             section("Outages per day");
             Map<LocalDate, Integer> perDay = new TreeMap<>();
-            LocalDate lastDay = real.get(real.size() - 1).localStart().toLocalDate();
-            for (LocalDate d = real.get(0).localStart().toLocalDate(); !d.isAfter(lastDay); d = d.plusDays(1)) perDay.put(d, 0);
+            // All time: from the first outage to the last. A window: every day in it, up to today.
+            LocalDate firstDay = req.from() == null ? real.get(0).localStart().toLocalDate()
+                    : periodStart.atZoneSameInstant(ZONE).toLocalDate();
+            LocalDate lastDay = req.from() == null ? real.get(real.size() - 1).localStart().toLocalDate()
+                    : periodEnd.minusNanos(1).atZoneSameInstant(ZONE).toLocalDate();
+            for (LocalDate d = firstDay; !d.isAfter(lastDay); d = d.plusDays(1)) perDay.put(d, 0);
             for (Outage o : real) perDay.merge(o.localStart().toLocalDate(), 1, Integer::sum);
             int maxPerDay = perDay.values().stream().max(Integer::compare).orElse(0);
             for (var e : perDay.entrySet()) bar(e.getKey().toString(), e.getValue(), maxPerDay);
@@ -126,16 +195,82 @@ public class Analyze {
         return outages;
     }
 
-    static void summary(List<Outage> list) {
+    // period: the length of time the statistics cover, for outages per day and uptime.
+    static void summary(List<Outage> list, Duration period) {
         Duration total = total(list);
-        long days = Math.max(1, Duration.between(list.get(0).start(), list.get(list.size() - 1).end()).toDays() + 1);
+        double days = period.toSeconds() / 86400.0;
         System.out.println("Outages:          " + list.size());
         System.out.println("Total downtime:   " + fmt(total));
         System.out.println("Average outage:   " + fmt(total.dividedBy(list.size())));
         System.out.println("Median outage:    " + fmt(list.stream().map(Outage::duration).sorted().toList().get(list.size() / 2)));
         System.out.println("Longest outage:   " + fmt(longest(list).duration()) + " (" + longest(list).localStart().toLocalDateTime() + ")");
         System.out.printf ("Outages per day:  %.1f%n", (double) list.size() / days);
-        System.out.printf ("Uptime:           %.3f%%%n", 100.0 * (1 - (double) total.toSeconds() / Duration.ofDays(days).toSeconds()));
+        System.out.printf ("Uptime:           %.3f%%%n", 100.0 * (1 - (double) total.toSeconds() / period.toSeconds()));
+    }
+
+    static Request parseArgs(String[] args) {
+        boolean all = false;
+        Integer last = null;
+        LocalDate from = null, to = null;
+        String folder = null;
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            switch (a) {
+                case "--all" -> all = true;
+                case "--last" -> last = positiveInt(value(args, ++i, a), a);
+                case "--from" -> from = date(value(args, ++i, a), a);
+                case "--to" -> to = date(value(args, ++i, a), a);
+                default -> {
+                    if (a.startsWith("-")) throw new IllegalArgumentException("unknown option " + a);
+                    if (folder != null) throw new IllegalArgumentException("more than one log folder given: " + folder + ", " + a);
+                    folder = a;
+                }
+            }
+        }
+        if ((all ? 1 : 0) + (last != null ? 1 : 0) + (from != null || to != null ? 1 : 0) > 1)
+            throw new IllegalArgumentException("choose only one of --all, --last, or --from/--to");
+        if (to != null && from == null) throw new IllegalArgumentException("--to needs a --from date");
+
+        Path dir = Path.of(folder != null ? folder : System.getProperty("user.home") + "/outages");
+        LocalDate today = LocalDate.now(ZONE);
+        if (last != null)
+            return new Request(dir, today.minusDays(last - 1), today, "last " + last + (last == 1 ? " day" : " days"));
+        if (from != null) {
+            if (to == null) to = today;
+            if (from.isAfter(to)) throw new IllegalArgumentException("--from " + from + " is after --to " + to);
+            if (from.isAfter(today)) throw new IllegalArgumentException("--from " + from + " is in the future");
+            return new Request(dir, from, to, null);
+        }
+        return new Request(dir, null, null, null);
+    }
+
+    static String value(String[] args, int i, String option) {
+        if (i >= args.length) throw new IllegalArgumentException(option + " needs a value");
+        return args[i];
+    }
+
+    static int positiveInt(String s, String option) {
+        try {
+            int n = Integer.parseInt(s);
+            if (n >= 1) return n;
+        } catch (NumberFormatException ignored) { }
+        throw new IllegalArgumentException(option + " needs a whole number of days (1 or more), not " + s);
+    }
+
+    static LocalDate date(String s, String option) {
+        try {
+            return LocalDate.parse(s);
+        } catch (DateTimeException e) {
+            throw new IllegalArgumentException(option + " needs a date like 2026-12-01, not " + s);
+        }
+    }
+
+    static OffsetDateTime later(OffsetDateTime a, OffsetDateTime b) {
+        return a.isAfter(b) ? a : b;
+    }
+
+    static OffsetDateTime earlier(OffsetDateTime a, OffsetDateTime b) {
+        return a.isBefore(b) ? a : b;
     }
 
     static Duration total(List<Outage> list) {
