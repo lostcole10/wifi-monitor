@@ -155,6 +155,7 @@ The watchdog leaves Wi-Fi alone when the radio is turned off (`nmcli radio wifi 
 | Read the log | `cat ~/outages/outages-YYYY-MM.txt` |
 | See watchdog reconnects | `journalctl -u wifi-watchdog` |
 | Print the outage report | `wifireport` |
+| Rebuild the outage database now | `wifidb` |
 | Stop | `sudo systemctl stop wifimonitor` |
 | Apply a code update | Rebuild the jar, copy it to `/opt/wifimonitor/`, then `sudo systemctl restart wifimonitor` |
 
@@ -208,6 +209,89 @@ sudo chmod +x /usr/local/bin/wifireport
 `--last` takes any number of days. Dates are `YYYY-MM-DD` in local time (`America/Edmonton`). For a window, outages that cross its start or end count only the part inside it, and uptime is worked out over the window itself (from the first day in the logs, if the window starts earlier, up to now).
 
 It reads `~/outages` by default. To read another folder, for example log files copied to another computer, pass it as an argument: `wifireport path/to/outages` (it can be combined with the options above). After changing `Analyze.java`, rebuild the jar and copy it to `/opt/wifimonitor/` again.
+
+## Outage database (optional)
+
+`WifiDb.java` builds a SQLite database, `~/outages/outages.db`, from the text logs, for a dashboard or for queries in SQL. The text logs stay the only record. The monitor and `wifireport` don't use the database, and every run rebuilds it from scratch, so it always matches the logs (hand edits included). To stop using it, disable the timer and delete the file. Nothing else changes.
+
+A timer rebuilds it every 2 minutes. The database is built in a temporary file and moved into place, so a dashboard reading it never sees a half-built one.
+
+### Install
+
+**1. Install the SQLite driver for Java**, and optionally the `sqlite3` command for looking at the database by hand:
+
+```
+sudo apt install libxerial-sqlite-jdbc-java sqlite3
+```
+
+**2. Build.** `WifiDb` reuses the log reader in `Analyze.java`, so copy both files to the Pi, then:
+
+```
+javac Analyze.java WifiDb.java
+jar cfe wifidb.jar WifiDb WifiDb*.class Analyze*.class
+sudo mkdir -p /opt/wifimonitor
+sudo mv wifidb.jar /opt/wifimonitor/
+```
+
+Rebuild `wifidb.jar` after changing either file.
+
+**3. Create `/usr/local/bin/wifidb`** containing:
+
+```
+#!/bin/sh
+exec java -XX:TieredStopAtLevel=1 -cp /opt/wifimonitor/wifidb.jar:/usr/share/java/sqlite-jdbc.jar WifiDb "$@"
+```
+
+Make it executable:
+
+```
+sudo chmod +x /usr/local/bin/wifidb
+```
+
+**4. Test it** as your normal user (not with `sudo`, so the database belongs to you):
+
+```
+wifidb
+sqlite3 ~/outages/outages.db "SELECT count(*), sum(duration_seconds) FROM outages WHERE pi_problem = 0"
+```
+
+`wifidb` should print `Wrote /home/<you>/outages/outages.db: ... outages and ... events from ... log file(s)`.
+
+**5. Rebuild it automatically.** In `wifidb/wifidb.service`, replace `admin` with your username, copy the `wifidb` folder to the Pi, then from inside it:
+
+```
+sudo install -m 644 wifidb.service wifidb.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now wifidb.timer
+```
+
+Check it with `systemctl list-timers wifidb.timer` and `journalctl -u wifidb`.
+
+To stop using the database: `sudo systemctl disable --now wifidb.timer`, then `rm ~/outages/outages.db`.
+
+### Tables
+
+| Table | Holds |
+|---|---|
+| `outages` | One row per outage: `start_time`, `end_time`, `start_unix`, `end_unix`, `duration_seconds`, and `pi_problem` (1 if the Pi lost its own Wi-Fi rather than the internet going down). An outage still going has a `NULL` end and duration. |
+| `events` | Every status line from the logs (`START`, `DOWN`, `UP`, `WIFI-DISCONNECTED`, `WIFI-RECONNECTED`, `CONTINUED`, `NOTE`) with its file, line number, time and full text. |
+| `build_info` | One row: when the database was built, from which folder, and how many files, outages and events it holds. |
+
+Times are stored as written in the logs (ISO-8601 local time with offset, e.g. `2026-12-08T21:04:57-07:00`) and as Unix seconds. Examples:
+
+```
+-- Is there an outage right now?
+SELECT start_time, pi_problem FROM outages WHERE end_time IS NULL;
+
+-- Internet outages per day over the last 14 days. The day comes from start_time, which is
+-- already Alberta time; SQLite's 'localtime' would use the Pi's own time zone instead.
+SELECT substr(start_time, 1, 10) AS day, count(*), sum(duration_seconds)
+FROM outages WHERE pi_problem = 0 AND start_unix >= unixepoch('now', '-14 days')
+GROUP BY day ORDER BY day;
+
+-- How old is the data?
+SELECT built_at FROM build_info;
+```
 
 ## Notes and limitations
 

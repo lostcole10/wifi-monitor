@@ -55,10 +55,7 @@ public class Analyze {
         }
 
         Path dir = req.dir();
-        List<Path> files;
-        try (Stream<Path> s = Files.list(dir)) {
-            files = s.filter(p -> p.getFileName().toString().matches("outages-\\d{4}-\\d{2}\\.txt")).sorted().toList();
-        }
+        List<Path> files = logFiles(dir);
         if (files.isEmpty()) {
             System.out.println("No outage logs found in " + dir);
             return;
@@ -160,9 +157,28 @@ public class Analyze {
         }
     }
 
-    // Reads every file in order. An outage that continues into the next month's file
-    // (a CONTINUED line) is joined back into one outage.
+    // The monthly log files in a folder, oldest first. Also used by WifiDb.
+    static List<Path> logFiles(Path dir) throws IOException {
+        try (Stream<Path> s = Files.list(dir)) {
+            return s.filter(p -> p.getFileName().toString().matches("outages-\\d{4}-\\d{2}\\.txt")).sorted().toList();
+        }
+    }
+
+    // What the logs hold: the finished outages, plus the start of one still going
+    // (a START with no UP yet), or null if there is none.
+    record Logs(List<Outage> outages, OffsetDateTime ongoingStart, boolean ongoingPiProblem) {}
+
+    // The report counts only finished outages, and notes one that is still going.
     static List<Outage> parse(List<Path> files) throws IOException {
+        Logs logs = read(files);
+        if (logs.ongoingStart() != null)
+            System.out.println("Note: an outage starting " + logs.ongoingStart() + " is still in progress and is not counted.");
+        return logs.outages();
+    }
+
+    // Reads every file in order. An outage that continues into the next month's file
+    // (a CONTINUED line) is joined back into one outage. Also used by WifiDb.
+    static Logs read(List<Path> files) throws IOException {
         List<Outage> outages = new ArrayList<>();
         OffsetDateTime start = null;
         boolean piProblem = false;
@@ -191,8 +207,7 @@ public class Analyze {
                 }
             }
         }
-        if (start != null) System.out.println("Note: an outage starting " + start + " is still in progress and is not counted.");
-        return outages;
+        return new Logs(outages, start, start != null && piProblem);
     }
 
     // period: the length of time the statistics cover, for outages per day and uptime.

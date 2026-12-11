@@ -1,0 +1,8 @@
+[Unit]
+Description=Rebuild the outage database from the outage logs
+
+[Service]
+Type=oneshot
+# Replace admin with the user the monitor runs as (the owner of ~/outages).
+User=admin
+ExecStart=/usr/local/bin/wifidb
